@@ -36,8 +36,32 @@ if ROOT_DIR not in sys.path:
 from cnn.resnet18 import get_standard_resnet18
 
 
+class LazyMemmapDataset(torch.utils.data.Dataset):
+    """Dataset PyTorch che legge le immagini al volo tramite memory mapping (mmap).
+    Evita di caricare milioni di immagini e i relativi 3 canali in RAM contemporaneamente."""
+    def __init__(self, imgs, labels, indices, transform_fn=None):
+        self.imgs = imgs
+        self.labels = labels
+        self.indices = indices
+        self.transform_fn = transform_fn
+
+    def __len__(self):
+        return len(self.indices)
+
+    def __getitem__(self, i):
+        idx = self.indices[i]
+        arr = self.imgs[idx]
+        if self.transform_fn is not None:
+            arr = self.transform_fn(arr)
+        if not isinstance(arr, np.ndarray):
+            arr = np.array(arr)
+        if arr.dtype != np.float32:
+            arr = arr.astype(np.float32)
+        return torch.from_numpy(arr), torch.tensor(self.labels[idx], dtype=torch.long)
+
+
 def load_dataset(dataset_name: str, root_dir: str):
-    """Carica le immagini e le etichette, uniformandole a un tensore float32 (N, 3, H, W)."""
+    """Carica i riferimenti alle immagini e alle etichette, predisponendo la trasformazione float32 (3, H, W)."""
     dataset_name = dataset_name.lower().replace("-", "")
     
     if dataset_name == "deepinsight":
@@ -48,8 +72,9 @@ def load_dataset(dataset_name: str, root_dir: str):
         
         imgs = np.load(img_path, mmap_mode="r")
         labels = np.load(lbl_path)
-        # (N, 40, 40) -> replica su 3 canali: (N, 3, 40, 40)
-        X = np.stack([imgs, imgs, imgs], axis=1).astype(np.float32)
+        # (40, 40) -> replica al volo su 3 canali: (3, 40, 40) float32
+        transform_fn = lambda img: np.stack([img, img, img], axis=0).astype(np.float32)
+        sample_shape = (3, imgs.shape[1], imgs.shape[2])
 
     elif dataset_name in ["deepinsight3d", "di3d"]:
         img_path = os.path.join(root_dir, "deepInsight-3D", "output", "cicids_3d", "rgb.npy")
@@ -59,8 +84,9 @@ def load_dataset(dataset_name: str, root_dir: str):
         
         imgs = np.load(img_path, mmap_mode="r")
         labels = np.load(lbl_path)
-        # Da (N, 40, 40, 3) uint8 a (N, 3, 40, 40) float32 in [0, 1]
-        X = np.transpose(imgs, (0, 3, 1, 2)).astype(np.float32) / 255.0
+        # Da (40, 40, 3) uint8 a (3, 40, 40) float32 in [0, 1]
+        transform_fn = lambda img: np.transpose(img, (2, 0, 1)).astype(np.float32) / 255.0
+        sample_shape = (3, imgs.shape[1], imgs.shape[2])
 
     elif dataset_name == "gaf":
         img_path = os.path.join(root_dir, "gaf", "output", "cicids", "gaf_images.npy")
@@ -70,9 +96,9 @@ def load_dataset(dataset_name: str, root_dir: str):
         
         imgs = np.load(img_path, mmap_mode="r")
         labels = np.load(lbl_path)
-        # (N, 2, 40, 40) -> genera 3° canale come media dei due: (N, 3, 40, 40)
-        ch3 = (imgs[:, 0:1, :, :] + imgs[:, 1:2, :, :]) / 2.0
-        X = np.concatenate([imgs, ch3], axis=1).astype(np.float32)
+        # (2, 40, 40) -> genera 3° canale come media dei due: (3, 40, 40)
+        transform_fn = lambda img: np.concatenate([img, (img[0:1] + img[1:2]) / 2.0], axis=0).astype(np.float32)
+        sample_shape = (3, imgs.shape[2], imgs.shape[3])
 
     elif dataset_name == "igaf":
         img_path = os.path.join(root_dir, "igaf", "output", "cicids_igaf", "igaf_images.npy")
@@ -82,20 +108,21 @@ def load_dataset(dataset_name: str, root_dir: str):
         
         imgs = np.load(img_path, mmap_mode="r")
         labels = np.load(lbl_path)
-        # Da (N, 77, 77, 3) uint8 a (N, 3, 77, 77) float32 in [0, 1]
-        X = np.transpose(imgs, (0, 3, 1, 2)).astype(np.float32) / 255.0
+        # Da (77, 77, 3) uint8 a (3, 77, 77) float32 in [0, 1]
+        transform_fn = lambda img: np.transpose(img, (2, 0, 1)).astype(np.float32) / 255.0
+        sample_shape = (3, imgs.shape[1], imgs.shape[2])
 
     else:
         raise ValueError(f"Tecnica non riconosciuta: {dataset_name}. Scegli tra: deepinsight, deepinsight3d, gaf, igaf")
 
     y = labels.astype(np.int64)
-    print(f"Caricato dataset '{dataset_name}': {X.shape[0]} campioni, shape tensore: {X.shape[1:]}")
+    print(f"Caricato dataset '{dataset_name}': {len(y):,} campioni, shape tensore: {sample_shape}")
     unique, counts = np.unique(y, return_counts=True)
     for u, c in zip(unique, counts):
         name = "BENIGN" if u == 0 else "ATTACK"
-        print(f"  Classe {u} ({name}): {c} campioni ({c / len(y) * 100:.1f}%)")
+        print(f"  Classe {u} ({name}): {c:,} campioni ({c / len(y) * 100:.1f}%)")
 
-    return X, y
+    return imgs, y, transform_fn
 
 
 def train_one_epoch(model, loader, criterion, optimizer, device):
@@ -184,19 +211,20 @@ def main():
     print(f"=======================================================\n")
 
     # 2. Caricamento dati
-    X, y = load_dataset(args.dataset, ROOT_DIR)
+    imgs, y, transform_fn = load_dataset(args.dataset, ROOT_DIR)
 
-    # 3. Train / Validation Split stratificato
-    X_train, X_val, y_train, y_val = train_test_split(
-        X, y, test_size=args.test_size, random_state=args.random_state, stratify=y
+    # 3. Train / Validation Split stratificato sugli indici
+    indices = np.arange(len(y))
+    train_idx, val_idx, y_train, y_val = train_test_split(
+        indices, y, test_size=args.test_size, random_state=args.random_state, stratify=y
     )
 
     train_loader = DataLoader(
-        TensorDataset(torch.tensor(X_train), torch.tensor(y_train)),
+        LazyMemmapDataset(imgs, y, train_idx, transform_fn=transform_fn),
         batch_size=args.batch_size, shuffle=True
     )
     val_loader = DataLoader(
-        TensorDataset(torch.tensor(X_val), torch.tensor(y_val)),
+        LazyMemmapDataset(imgs, y, val_idx, transform_fn=transform_fn),
         batch_size=args.batch_size * 2, shuffle=False
     )
 

@@ -106,7 +106,7 @@ def load_dataset(csv_path, label_column, binary_benign=None):
         raise ValueError("Nessuna colonna numerica trovata nel dataset.")
 
     if binary_benign is not None:
-        y = np.where(labels.astype(str) == binary_benign, 0, 1)
+        y = np.where(labels.astype(str).str.strip().str.upper() == binary_benign.strip().upper(), 0, 1)
         class_names = [binary_benign, "OTHER"]
     else:
         class_names, y = np.unique(labels.astype(str), return_inverse=True)

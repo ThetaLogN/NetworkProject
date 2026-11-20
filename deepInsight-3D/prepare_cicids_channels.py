@@ -22,8 +22,7 @@ import numpy as np
 import pandas as pd
 
 # 22 elementi appaiati: (nome_elemento, colonna_fwd, colonna_bwd) con i nomi esatti
-# delle colonne CICIDS2017.
-DIRECTIONAL_PAIRS = [
+DIRECTIONAL_PAIRS_2017 = [
     ("Total Packets",        "Total Fwd Packets",          "Total Backward Packets"),
     ("Total Length",         "Total Length of Fwd Packets", "Total Length of Bwd Packets"),
     ("Packet Length Max",    "Fwd Packet Length Max",      "Bwd Packet Length Max"),
@@ -48,6 +47,33 @@ DIRECTIONAL_PAIRS = [
     ("Init_Win_bytes",       "Init_Win_bytes_forward",     "Init_Win_bytes_backward"),
 ]
 
+DIRECTIONAL_PAIRS_2018 = [
+    ("Total Packets",        "Tot Fwd Pkts",               "Tot Bwd Pkts"),
+    ("Total Length",         "TotLen Fwd Pkts",            "TotLen Bwd Pkts"),
+    ("Packet Length Max",    "Fwd Pkt Len Max",            "Bwd Pkt Len Max"),
+    ("Packet Length Min",    "Fwd Pkt Len Min",            "Bwd Pkt Len Min"),
+    ("Packet Length Mean",   "Fwd Pkt Len Mean",           "Bwd Pkt Len Mean"),
+    ("Packet Length Std",    "Fwd Pkt Len Std",            "Bwd Pkt Len Std"),
+    ("IAT Total",            "Fwd IAT Tot",                "Bwd IAT Tot"),
+    ("IAT Mean",             "Fwd IAT Mean",               "Bwd IAT Mean"),
+    ("IAT Std",              "Fwd IAT Std",                "Bwd IAT Std"),
+    ("IAT Max",              "Fwd IAT Max",                "Bwd IAT Max"),
+    ("IAT Min",              "Fwd IAT Min",                "Bwd IAT Min"),
+    ("PSH Flags",            "Fwd PSH Flags",              "Bwd PSH Flags"),
+    ("URG Flags",            "Fwd URG Flags",              "Bwd URG Flags"),
+    ("Header Length",        "Fwd Header Len",             "Bwd Header Len"),
+    ("Packets/s",            "Fwd Pkts/s",                 "Bwd Pkts/s"),
+    ("Avg Segment Size",     "Fwd Seg Size Avg",           "Bwd Seg Size Avg"),
+    ("Avg Bytes/Bulk",       "Fwd Byts/b Avg",             "Bwd Byts/b Avg"),
+    ("Avg Packets/Bulk",     "Fwd Pkts/b Avg",             "Bwd Pkts/b Avg"),
+    ("Avg Bulk Rate",        "Fwd Blk Rate Avg",           "Bwd Blk Rate Avg"),
+    ("Subflow Packets",      "Subflow Fwd Pkts",           "Subflow Bwd Pkts"),
+    ("Subflow Bytes",        "Subflow Fwd Byts",           "Subflow Bwd Byts"),
+    ("Init_Win_bytes",       "Init Fwd Win Byts",          "Init Bwd Win Byts"),
+]
+
+DIRECTIONAL_PAIRS = DIRECTIONAL_PAIRS_2018
+
 EPS = 1e-8
 
 
@@ -63,7 +89,7 @@ def load_and_clean(csv_path, label_column, binary_benign=None):
 
     labels = df[label_column]
     if binary_benign is not None:
-        y = np.where(labels.astype(str) == binary_benign, 0, 1)
+        y = np.where(labels.astype(str).str.strip().str.upper() == binary_benign.strip().upper(), 0, 1)
         class_names = [binary_benign, "OTHER"]
     else:
         class_names, y = np.unique(labels.astype(str), return_inverse=True)
@@ -76,13 +102,19 @@ def build_directional_layers(df, third="ratio"):
 
     Ritorna (layers_dict, elements). layers_dict mappa nome_canale -> (n, 22).
     """
-    missing = [c for _, f, b in DIRECTIONAL_PAIRS for c in (f, b) if c not in df.columns]
-    if missing:
-        raise ValueError(f"Colonne mancanti nel dataset: {missing}")
+    # Rilevamento automatico schema 2018 o 2017
+    pairs = DIRECTIONAL_PAIRS_2018
+    missing_2018 = [c for _, f, b in DIRECTIONAL_PAIRS_2018 for c in (f, b) if c not in df.columns]
+    if missing_2018:
+        missing_2017 = [c for _, f, b in DIRECTIONAL_PAIRS_2017 for c in (f, b) if c not in df.columns]
+        if not missing_2017:
+            pairs = DIRECTIONAL_PAIRS_2017
+        else:
+            raise ValueError(f"Colonne direzionali mancanti nel dataset: {missing_2018}")
 
-    elements = [name for name, _, _ in DIRECTIONAL_PAIRS]
-    fwd = df[[f for _, f, _ in DIRECTIONAL_PAIRS]].to_numpy(dtype=np.float64)
-    bwd = df[[b for _, _, b in DIRECTIONAL_PAIRS]].to_numpy(dtype=np.float64)
+    elements = [name for name, _, _ in pairs]
+    fwd = df[[f for _, f, _ in pairs]].to_numpy(dtype=np.float32)
+    bwd = df[[b for _, _, b in pairs]].to_numpy(dtype=np.float32)
 
     layers = {"fwd": fwd, "bwd": bwd}
     if third == "ratio":

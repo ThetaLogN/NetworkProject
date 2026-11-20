@@ -1,3 +1,7 @@
+# OS
+.DS_Store
+*/.DS_Store
+
 # Python
 __pycache__/
 *.pyc
@@ -16,3 +20,9 @@ igaf/output/
 deepInsight-3D/image/*.npy
 deepInsight-3D/image/*.png
 deepInsight-3D/output/
+
+# Large Datasets
+dataset/cicids18/
+dataset/CICIDS2018.csv
+
+

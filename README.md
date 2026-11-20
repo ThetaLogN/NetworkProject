@@ -12,7 +12,7 @@ Il progetto valuta il **trade-off** tra:
 
 Il **repository** esplora le seguenti tecniche di conversione in immagine:
 
-* `/dataset/`: Contiene i file CSV di input, come `CICIDS2017_sample.csv`.
+* `/dataset/`: Contiene i file CSV di input, come `CICIDS2018.csv` (e `CICIDS2017_sample.csv`).
 * `/deepinsight/`: Implementazione della conversione DeepInsight. Contiene gli script di preprocessing, fit e transform.
 * `/deepInsight-3D/`: Variante 3D del metodo DeepInsight.
 * `/gaf/` e `/igaf/`: Tecniche basate su Gramian Angular Field.

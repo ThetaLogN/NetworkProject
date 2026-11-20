@@ -19,7 +19,7 @@ def plot_feature_layout(it, feature_names, save_dir):
     
     # Annotate some interesting network features to show clustering
     for i, txt in enumerate(feature_names):
-        if any(keyword in txt for keyword in ["Packets", "Duration", "Flag", "Length", "IAT"]):
+        if any(keyword in txt for keyword in ["Packets", "Pkts", "Duration", "Flag", "Length", "Len", "IAT", "Port", "Protocol"]):
             if i % 4 == 0:
                 ax.annotate(txt, (xrot[i, 0], xrot[i, 1]), fontsize=7, alpha=0.9, weight='bold')
             
@@ -38,7 +38,7 @@ def plot_feature_layout(it, feature_names, save_dir):
     ax.scatter(coords[:, 1], coords[:, 0], color='navy', s=60, edgecolors='black', alpha=0.8, zorder=3)
     
     for i, txt in enumerate(feature_names):
-         if any(keyword in txt for keyword in ["Packets", "Duration", "Flag", "Length", "IAT"]):
+        if any(keyword in txt for keyword in ["Packets", "Pkts", "Duration", "Flag", "Length", "Len", "IAT", "Port", "Protocol"]):
             if i % 4 == 0:
                 ax.annotate(txt, (coords[i, 1], coords[i, 0]), fontsize=7, alpha=0.9)
             
