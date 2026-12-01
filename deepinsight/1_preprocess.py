@@ -16,6 +16,13 @@ def main():
     features_save_path = os.path.join(BASE_DIR, "data", "feature_names.txt")
     
     if not os.path.exists(raw_data_path):
+        import sys
+        repo_root = os.path.dirname(BASE_DIR)
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from dataset.ensure_dataset import ensure_dataset
+        ensure_dataset(verify_hash=True)
+    if not os.path.exists(raw_data_path):
         raise FileNotFoundError(f"Raw dataset not found at {raw_data_path}. Please download it first.")
 
     # 1. Load the dataset

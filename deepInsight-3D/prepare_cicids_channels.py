@@ -1,27 +1,21 @@
-"""Fase 1 (selezione canali) per DeepInsight-3D su CICIDS2017.
+"""Fase 1 (selezione canali) per DeepInsight-3D su CICIDS2018 / CICIDS2017.
 
-Costruisce 3 layer ALLINEATI a partire dalle direzioni del flusso di rete. Ogni
-layer contiene gli stessi 22 elementi (metriche di base) nello stesso ordine:
-  - fwd:   la metrica misurata in direzione forward
-  - bwd:   la stessa metrica misurata in direzione backward
-  - terzo: canale derivato (ratio fwd/bwd oppure somma), mantiene l'allineamento
-
-I layer prodotti vengono salvati in un .npz che si passa al core generico
-(deepinsight3d.py). Questo modulo e' il pezzo modificabile/sostituibile: qui si
-decide COSA sono i canali. Il core resta agnostico.
-
-Uso:
-    python3 prepare_cicids_channels.py ../dataset/CICIDS2017_sample.csv \
-        --label-column Label --binary-benign BENIGN --output-dir output/cicids_3d
+Costruisce 3 layer ALLINEATI a partire dalle direzioni del flusso di rete:
+  - fwd:   la metrica misurata in direzione forward (22 elementi)
+  - bwd:   la stessa metrica misurata in direzione backward (22 elementi)
+  - ratio: canale derivato (fwd / (bwd + eps)), mantiene l'allineamento spaziale
 """
 
 import argparse
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 
-# 22 elementi appaiati: (nome_elemento, colonna_fwd, colonna_bwd) con i nomi esatti
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(BASE_DIR)
+
 DIRECTIONAL_PAIRS_2017 = [
     ("Total Packets",        "Total Fwd Packets",          "Total Backward Packets"),
     ("Total Length",         "Total Length of Fwd Packets", "Total Length of Bwd Packets"),
@@ -41,7 +35,7 @@ DIRECTIONAL_PAIRS_2017 = [
     ("Avg Segment Size",     "Avg Fwd Segment Size",       "Avg Bwd Segment Size"),
     ("Avg Bytes/Bulk",       "Fwd Avg Bytes/Bulk",         "Bwd Avg Bytes/Bulk"),
     ("Avg Packets/Bulk",     "Fwd Avg Packets/Bulk",       "Bwd Avg Packets/Bulk"),
-    ("Avg Bulk Rate",        "Fwd Avg Bulk Rate",          "Bwd Avg Bulk Rate"),
+    ("Avg Bulk Rate",        "Fwd Avg Bulk Rate",          "Fwd Avg Bulk Rate"),
     ("Subflow Packets",      "Subflow Fwd Packets",        "Subflow Bwd Packets"),
     ("Subflow Bytes",        "Subflow Fwd Bytes",          "Subflow Bwd Bytes"),
     ("Init_Win_bytes",       "Init_Win_bytes_forward",     "Init_Win_bytes_backward"),
@@ -72,37 +66,36 @@ DIRECTIONAL_PAIRS_2018 = [
     ("Init_Win_bytes",       "Init Fwd Win Byts",          "Init Bwd Win Byts"),
 ]
 
-DIRECTIONAL_PAIRS = DIRECTIONAL_PAIRS_2018
-
 EPS = 1e-8
 
 
 def load_and_clean(csv_path, label_column, binary_benign=None):
-    """Carica il CSV, pulisce inf/NaN, ritorna (df_pulito, y, class_names)."""
+    """Carica il CSV, pulisce inf/NaN, ritorna (df_pulito, y, raw_labels, class_names)."""
+    if not os.path.exists(csv_path):
+        if ROOT_DIR not in sys.path:
+            sys.path.insert(0, ROOT_DIR)
+        from dataset.ensure_dataset import ensure_dataset
+        ensure_dataset(verify_hash=True)
+
     df = pd.read_csv(csv_path)
     df.columns = df.columns.str.strip()
     if label_column not in df.columns:
-        raise ValueError(f"Colonna label '{label_column}' non trovata. "
-                         f"Colonne: {list(df.columns)}")
+        raise ValueError(f"Colonna label '{label_column}' non trovata. Colonne: {list(df.columns)}")
     df.replace([np.inf, -np.inf], np.nan, inplace=True)
     df.dropna(inplace=True)
 
-    labels = df[label_column]
+    raw_labels = df[label_column].astype(str).str.strip().values
     if binary_benign is not None:
-        y = np.where(labels.astype(str).str.strip().str.upper() == binary_benign.strip().upper(), 0, 1)
+        y = np.where(df[label_column].astype(str).str.strip().str.upper() == binary_benign.strip().upper(), 0, 1).astype(np.int64)
         class_names = [binary_benign, "OTHER"]
     else:
-        class_names, y = np.unique(labels.astype(str), return_inverse=True)
+        class_names, y = np.unique(raw_labels, return_inverse=True)
+        y = y.astype(np.int64)
         class_names = class_names.tolist()
-    return df, y, class_names
+    return df, y, raw_labels, class_names
 
 
 def build_directional_layers(df, third="ratio"):
-    """Costruisce i layer fwd, bwd e (opzionale) un terzo canale derivato.
-
-    Ritorna (layers_dict, elements). layers_dict mappa nome_canale -> (n, 22).
-    """
-    # Rilevamento automatico schema 2018 o 2017
     pairs = DIRECTIONAL_PAIRS_2018
     missing_2018 = [c for _, f, b in DIRECTIONAL_PAIRS_2018 for c in (f, b) if c not in df.columns]
     if missing_2018:
@@ -112,7 +105,6 @@ def build_directional_layers(df, third="ratio"):
         else:
             raise ValueError(f"Colonne direzionali mancanti nel dataset: {missing_2018}")
 
-    elements = [name for name, _, _ in pairs]
     fwd = df[[f for _, f, _ in pairs]].to_numpy(dtype=np.float32)
     bwd = df[[b for _, _, b in pairs]].to_numpy(dtype=np.float32)
 
@@ -125,39 +117,42 @@ def build_directional_layers(df, third="ratio"):
         pass
     else:
         raise ValueError(f"--third non valido: {third}")
-    return layers, elements
+    return layers, pairs
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Fase 1: costruisce i layer direzionali CICIDS per DeepInsight-3D.")
-    parser.add_argument("csv_path", help="Percorso del CSV CICIDS2017")
-    parser.add_argument("--label-column", required=True, help="Nome della colonna label")
-    parser.add_argument("--binary-benign", default=None,
-                        help="Se indicato, label uguali a questo valore -> 0, altre -> 1")
-    parser.add_argument("--output-dir", required=True, help="Cartella di output")
+def main(argv=None):
+    default_csv = os.path.join(ROOT_DIR, "dataset", "CICIDS2018.csv")
+    default_out = os.path.join(BASE_DIR, "output", "cicids_3d")
+
+    parser = argparse.ArgumentParser(description="Fase 1: costruisce i layer direzionali CICIDS per DeepInsight-3D.")
+    parser.add_argument("csv_path", nargs="?", default=default_csv, help="Percorso del CSV (default: dataset/CICIDS2018.csv)")
+    parser.add_argument("--label-column", default="Label", help="Nome della colonna label (default: Label)")
+    parser.add_argument("--binary-benign", default="Benign",
+                        help="Label considerata benigna per codifica binaria 0/1 (default: Benign; 'none' per multiclasse)")
+    parser.add_argument("--output-dir", default=default_out, help="Cartella di output")
     parser.add_argument("--third", default="ratio", choices=["ratio", "sum", "none"],
                         help="Terzo canale derivato (default: ratio)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
+    binary_benign = None if (args.binary_benign is None or args.binary_benign.lower() == "none") else args.binary_benign
     os.makedirs(args.output_dir, exist_ok=True)
 
     print(f"Caricamento {args.csv_path}...")
-    df, y, class_names = load_and_clean(args.csv_path, args.label_column, args.binary_benign)
-    print(f"Righe pulite: {len(df)} | classi: {len(class_names)}")
+    df, y, raw_labels, class_names = load_and_clean(args.csv_path, args.label_column, binary_benign)
+    print(f"Righe pulite: {len(df):,} | classi: {len(class_names)}")
 
-    layers, elements = build_directional_layers(df, third=args.third)
-    print(f"Layer costruiti: {list(layers.keys())} | elementi per layer: {len(elements)}")
+    layers, pairs = build_directional_layers(df, third=args.third)
+    print(f"Layer costruiti: {list(layers.keys())} | elementi per layer: {len(pairs)}")
 
     np.savez(os.path.join(args.output_dir, "layers.npz"), **layers)
     np.save(os.path.join(args.output_dir, "labels.npy"), y)
+    np.save(os.path.join(args.output_dir, "raw_labels.npy"), raw_labels)
     with open(os.path.join(args.output_dir, "elements.txt"), "w") as f:
-        f.write("\n".join(f"{name}\t{fwd}\t{bwd}"
-                          for name, fwd, bwd in DIRECTIONAL_PAIRS))
+        f.write("\n".join(f"{name}\t{fwd}\t{bwd}" for name, fwd, bwd in pairs))
     with open(os.path.join(args.output_dir, "class_names.txt"), "w") as f:
         f.write("\n".join(f"{i}\t{name}" for i, name in enumerate(class_names)))
 
-    print(f"Salvati layers.npz, labels.npy, elements.txt in: {args.output_dir}")
+    print(f"Salvati layers.npz, labels.npy, raw_labels.npy, elements.txt in: {args.output_dir}")
 
 
 if __name__ == "__main__":

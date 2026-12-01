@@ -1,50 +1,131 @@
+"""Analisi architetturale (torchinfo) e profilazione singola inferenza (torch.profiler)
+per qualsiasi combinazione Modello CNN x Algoritmo di codifica.
+
+Esempi:
+    python3 cnn/test_resnet18.py --model resnet18 --dataset deepinsight
+    python3 cnn/test_resnet18.py --model mobilenet_v3_small --dataset igaf
+"""
+
+import argparse
+import json
 import os
 import sys
-import torch
-from torch.profiler import profile, ProfilerActivity
 
-# Permette l'esecuzione sia dalla root che dall'interno della cartella cnn
+import numpy as np
+import torch
+from torch.profiler import ProfilerActivity, profile
+from torchinfo import summary
+
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from torchinfo import summary
-try:
-    from cnn.resnet18 import get_standard_resnet18
-except ModuleNotFoundError:
-    from resnet18 import get_standard_resnet18
+from cnn.models import get_model, list_models
 
-# 1. Inizializzazione del modello in modalità valutazione
-model = get_standard_resnet18(num_classes=2)
-model.eval()
 
-# 2. Riepilogo architetturale con torchinfo
-print("=== 1. RIEPILOGO ARCHITETTURA (torchinfo) ===")
-summary(model, input_size=(1, 3, 40, 40), col_names=["input_size", "output_size", "num_params", "mult_adds"])
+def infer_spatial_size(dataset_name: str, root_dir: str):
+    """Determina la dimensione spaziale (H, W) del dataset (legge la shape memmap se presente)."""
+    d = dataset_name.lower().replace("-", "")
+    candidates = {
+        "deepinsight": (os.path.join(root_dir, "deepinsight", "image", "cicids_images.npy"), (1, 2), (40, 40)),
+        "deepinsight3d": (os.path.join(root_dir, "deepInsight-3D", "output", "cicids_3d", "rgb.npy"), (1, 2), (40, 40)),
+        "gaf": (os.path.join(root_dir, "gaf", "output", "cicids", "gaf_images.npy"), (2, 3), (40, 40)),
+        "igaf": (os.path.join(root_dir, "igaf", "output", "cicids_igaf", "igaf_images.npy"), (1, 2), (78, 78)),
+    }
+    if d not in candidates:
+        return (40, 40)
+    path, axes, fallback = candidates[d]
+    if os.path.exists(path):
+        arr = np.load(path, mmap_mode="r")
+        return (int(arr.shape[axes[0]]), int(arr.shape[axes[1]]))
+    return fallback
 
-# 3. Profilazione dell'overhead di UNA decisione con torch.profiler
-print("\n=== 2. OVERHEAD DECISIONE SINGOLA FOTO (torch.profiler) ===")
 
-# Simuliamo l'arrivo di 1 singola foto DeepInsight (40x40 su 3 canali)
-img = torch.randn(1, 3, 40, 40)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Profilazione torchinfo e torch.profiler per modelli CNN IDS")
+    parser.add_argument("--model", default="resnet18", choices=list_models(),
+                        help=f"Architettura CNN (scelte: {', '.join(list_models())})")
+    parser.add_argument("--dataset", default="deepinsight",
+                        choices=["deepinsight", "deepinsight3d", "gaf", "igaf"],
+                        help="Tecnica di codifica (determina la risoluzione di input)")
+    args = parser.parse_args(argv)
 
-# Breve riscaldamento (warmup) per stabilizzare la cache della CPU
-with torch.no_grad():
-    for _ in range(5):
-        _ = model(img)
+    torch.manual_seed(42)
+    h, w = infer_spatial_size(args.dataset, ROOT_DIR)
+    input_size = (1, 3, h, w)
 
-# Profilazione ufficiale della decisione
-with torch.no_grad():
-    with profile(
-        activities=[ProfilerActivity.CPU],
-        record_shapes=True,
-        profile_memory=True
-    ) as prof:
-        decisione = model(img) # <-- Il modello elabora la foto ed emette la decisione
+    model = get_model(args.model, num_classes=2, pretrained=False)
+    model.eval()
 
-# 4. Stampa la tabella ufficiale dei 10 operatori con maggior costo di tempo e memoria
-print(prof.key_averages().table(sort_by="cpu_time_total", row_limit=10))
+    print(f"=== 1. RIEPILOGO ARCHITETTURA ({args.model} su {args.dataset}, input={input_size}) ===")
+    stats = summary(
+        model,
+        input_size=input_size,
+        col_names=["input_size", "output_size", "num_params", "mult_adds"],
+    )
 
-# 5. Salva la timeline visuale interattiva
-prof.export_chrome_trace("decision_trace.json")
-print("Traccia salvata in: decision_trace.json (aprila su ui.perfetto.dev per vederla graficamente)")
+    print(f"\n=== 2. OVERHEAD DECISIONE SINGOLA FOTO (torch.profiler, {h}x{w}) ===")
+    img = torch.randn(*input_size)
+
+    with torch.no_grad():
+        for _ in range(5):
+            _ = model(img)
+
+    with torch.no_grad():
+        with profile(
+            activities=[ProfilerActivity.CPU],
+            record_shapes=True,
+            profile_memory=True,
+        ) as prof:
+            _ = model(img)
+
+    averages = prof.key_averages()
+    print(averages.table(sort_by="cpu_time_total", row_limit=10))
+
+    results_dir = os.path.join(ROOT_DIR, "cnn", "results")
+    os.makedirs(results_dir, exist_ok=True)
+    trace_path = os.path.join(results_dir, f"trace_{args.model}_{args.dataset}.json")
+    prof.export_chrome_trace(trace_path)
+
+    total_self_cpu_us = sum(item.self_cpu_time_total for item in averages)
+    top_ops = []
+    for item in sorted(averages, key=lambda x: x.cpu_time_total, reverse=True)[:10]:
+        top_ops.append({
+            "name": item.key,
+            "calls": int(item.count),
+            "cpu_total_pct": round(100.0 * item.cpu_time_total / max(total_self_cpu_us, 1e-9), 2),
+            "cpu_total_us": round(float(item.cpu_time_total), 2),
+            "cpu_avg_us": round(float(item.cpu_time), 2),
+            "cpu_memory_bytes": int(item.cpu_memory_usage),
+        })
+
+    overhead_summary = {
+        "model": args.model,
+        "dataset": args.dataset,
+        "input_shape": list(input_size),
+        "torchinfo": {
+            "total_params": int(stats.total_params),
+            "trainable_params": int(stats.trainable_params),
+            "total_mult_adds_m": round(stats.total_mult_adds / 1e6, 4),
+            "input_size_mb": round(stats.total_input / (1024 ** 2), 4),
+            "forward_backward_size_mb": round(stats.total_output_bytes / (1024 ** 2), 4),
+            "params_size_mb": round(stats.total_param_bytes / (1024 ** 2), 4),
+            "estimated_total_mb": round(
+                (stats.total_input + stats.total_output_bytes + stats.total_param_bytes) / (1024 ** 2), 4
+            ),
+        },
+        "torch_profiler": {
+            "self_cpu_total_ms": round(total_self_cpu_us / 1000.0, 4),
+            "top_operators": top_ops,
+        },
+    }
+    out_json = os.path.join(results_dir, f"overhead_{args.model}_{args.dataset}.json")
+    with open(out_json, "w") as f:
+        json.dump(overhead_summary, f, indent=4)
+
+    print(f"Riepilogo overhead salvato in: {out_json}")
+    print(f"Traccia salvata in: {trace_path}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,104 @@
+{
+    "model": "resnet18",
+    "dataset": "deepinsight",
+    "input_shape": [
+        1,
+        3,
+        40,
+        40
+    ],
+    "torchinfo": {
+        "total_params": 11177538,
+        "trainable_params": 11177538,
+        "total_mult_adds_m": 84.0554,
+        "input_size_mb": 0.0184,
+        "forward_backward_size_mb": 1.3574,
+        "params_size_mb": 42.6389,
+        "estimated_total_mb": 44.0147
+    },
+    "torch_profiler": {
+        "self_cpu_total_ms": 4.4655,
+        "top_operators": [
+            {
+                "name": "aten::conv2d",
+                "calls": 20,
+                "cpu_total_pct": 82.23,
+                "cpu_total_us": 3672.16,
+                "cpu_avg_us": 183.61,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::convolution",
+                "calls": 20,
+                "cpu_total_pct": 81.72,
+                "cpu_total_us": 3649.36,
+                "cpu_avg_us": 182.47,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::_convolution",
+                "calls": 20,
+                "cpu_total_pct": 80.53,
+                "cpu_total_us": 3595.86,
+                "cpu_avg_us": 179.79,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::thnn_conv2d",
+                "calls": 20,
+                "cpu_total_pct": 79.57,
+                "cpu_total_us": 3553.36,
+                "cpu_avg_us": 177.67,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::_slow_conv2d_forward",
+                "calls": 20,
+                "cpu_total_pct": 79.21,
+                "cpu_total_us": 3537.15,
+                "cpu_avg_us": 176.86,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::batch_norm",
+                "calls": 20,
+                "cpu_total_pct": 10.34,
+                "cpu_total_us": 461.67,
+                "cpu_avg_us": 23.08,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::_batch_norm_impl_index",
+                "calls": 20,
+                "cpu_total_pct": 9.87,
+                "cpu_total_us": 440.88,
+                "cpu_avg_us": 22.04,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::native_batch_norm",
+                "calls": 20,
+                "cpu_total_pct": 8.79,
+                "cpu_total_us": 392.46,
+                "cpu_avg_us": 19.62,
+                "cpu_memory_bytes": 355840
+            },
+            {
+                "name": "aten::relu_",
+                "calls": 17,
+                "cpu_total_pct": 4.24,
+                "cpu_total_us": 189.21,
+                "cpu_avg_us": 11.13,
+                "cpu_memory_bytes": 0
+            },
+            {
+                "name": "aten::empty",
+                "calls": 160,
+                "cpu_total_pct": 1.64,
+                "cpu_total_us": 73.25,
+                "cpu_avg_us": 0.46,
+                "cpu_memory_bytes": 2517696
+            }
+        ]
+    }
+}
