@@ -1,0 +1,307 @@
+{
+    "model": "resnet18",
+    "dataset": "deepinsight3d",
+    "task": "multiclass",
+    "num_classes": 6,
+    "class_names": [
+        "Benign",
+        "Bot",
+        "Bruteforce",
+        "DOS",
+        "Infiltration",
+        "Web attack"
+    ],
+    "input_shape": [
+        3,
+        40,
+        40
+    ],
+    "epochs": 15,
+    "batch_size": 128,
+    "pretrained": false,
+    "random_state": 42,
+    "training_quality": {
+        "test_accuracy": 89.0425,
+        "macro_f1": 0.6913,
+        "weighted_f1": 0.9229,
+        "macro_precision": 0.6452,
+        "weighted_precision": 0.966,
+        "macro_recall": 0.8553,
+        "weighted_recall": 0.8904,
+        "roc_auc": 0.961754,
+        "per_class": {
+            "Benign": {
+                "precision": 0.991,
+                "recall": 0.8836,
+                "f1_score": 0.9342,
+                "support": 32053
+            },
+            "Bot": {
+                "precision": 0.9023,
+                "recall": 0.9957,
+                "f1_score": 0.9467,
+                "support": 696
+            },
+            "Bruteforce": {
+                "precision": 0.7134,
+                "recall": 1.0,
+                "f1_score": 0.8327,
+                "support": 926
+            },
+            "DOS": {
+                "precision": 0.9617,
+                "recall": 0.9329,
+                "f1_score": 0.9471,
+                "support": 5739
+            },
+            "Infiltration": {
+                "precision": 0.0469,
+                "recall": 0.3625,
+                "f1_score": 0.083,
+                "support": 400
+            },
+            "Web attack": {
+                "precision": 0.2561,
+                "recall": 0.957,
+                "f1_score": 0.4041,
+                "support": 186
+            }
+        },
+        "attack_detection_rates": {
+            "DOS": {
+                "identified_exact": 5354,
+                "detected_as_attack": 5726,
+                "total": 5739,
+                "exact_identification_rate_pct": 93.29,
+                "anomaly_detection_rate_pct": 99.77
+            },
+            "Bruteforce": {
+                "identified_exact": 926,
+                "detected_as_attack": 926,
+                "total": 926,
+                "exact_identification_rate_pct": 100.0,
+                "anomaly_detection_rate_pct": 100.0
+            },
+            "Bot": {
+                "identified_exact": 693,
+                "detected_as_attack": 696,
+                "total": 696,
+                "exact_identification_rate_pct": 99.57,
+                "anomaly_detection_rate_pct": 100.0
+            },
+            "Infiltration": {
+                "identified_exact": 145,
+                "detected_as_attack": 155,
+                "total": 400,
+                "exact_identification_rate_pct": 36.25,
+                "anomaly_detection_rate_pct": 38.75
+            },
+            "Web attack": {
+                "identified_exact": 178,
+                "detected_as_attack": 186,
+                "total": 186,
+                "exact_identification_rate_pct": 95.7,
+                "anomaly_detection_rate_pct": 100.0
+            }
+        }
+    },
+    "convergence_and_loss_stability": {
+        "total_training_time_s": 5360.41,
+        "best_epoch": 12,
+        "time_to_best_epoch_s": 3758.14,
+        "epochs_to_converge": 12,
+        "final_train_loss": 0.2511,
+        "final_val_loss": 0.2665,
+        "train_val_loss_gap": 0.0154,
+        "loss_stability_std_last_5_epochs": 0.00346,
+        "is_stable": true
+    },
+    "inference_latency_ms": 0.334,
+    "confusion_matrix": [
+        [
+            28321,
+            70,
+            3,
+            211,
+            2943,
+            505
+        ],
+        [
+            0,
+            693,
+            0,
+            0,
+            0,
+            3
+        ],
+        [
+            0,
+            0,
+            926,
+            0,
+            0,
+            0
+        ],
+        [
+            13,
+            0,
+            369,
+            5354,
+            2,
+            1
+        ],
+        [
+            245,
+            0,
+            0,
+            2,
+            145,
+            8
+        ],
+        [
+            0,
+            5,
+            0,
+            0,
+            3,
+            178
+        ]
+    ],
+    "training_history": [
+        {
+            "epoch": 1,
+            "train_loss": 0.5369,
+            "train_acc": 65.12,
+            "val_loss": 0.4771,
+            "val_acc": 63.28,
+            "val_f1": 0.5472,
+            "duration_s": 192.11
+        },
+        {
+            "epoch": 2,
+            "train_loss": 0.4038,
+            "train_acc": 71.22,
+            "val_loss": 0.3489,
+            "val_acc": 55.29,
+            "val_f1": 0.583,
+            "duration_s": 187.66
+        },
+        {
+            "epoch": 3,
+            "train_loss": 0.3638,
+            "train_acc": 72.44,
+            "val_loss": 0.3458,
+            "val_acc": 79.48,
+            "val_f1": 0.5928,
+            "duration_s": 183.97
+        },
+        {
+            "epoch": 4,
+            "train_loss": 0.3434,
+            "train_acc": 75.36,
+            "val_loss": 0.3237,
+            "val_acc": 80.22,
+            "val_f1": 0.6484,
+            "duration_s": 182.92
+        },
+        {
+            "epoch": 5,
+            "train_loss": 0.3358,
+            "train_acc": 74.81,
+            "val_loss": 0.3047,
+            "val_acc": 53.92,
+            "val_f1": 0.6016,
+            "duration_s": 186.43
+        },
+        {
+            "epoch": 6,
+            "train_loss": 0.3208,
+            "train_acc": 75.41,
+            "val_loss": 0.2991,
+            "val_acc": 64.6,
+            "val_f1": 0.6262,
+            "duration_s": 183.63
+        },
+        {
+            "epoch": 7,
+            "train_loss": 0.3103,
+            "train_acc": 76.9,
+            "val_loss": 0.2886,
+            "val_acc": 84.89,
+            "val_f1": 0.668,
+            "duration_s": 187.37
+        },
+        {
+            "epoch": 8,
+            "train_loss": 0.31,
+            "train_acc": 76.11,
+            "val_loss": 0.2911,
+            "val_acc": 89.57,
+            "val_f1": 0.6799,
+            "duration_s": 186.39
+        },
+        {
+            "epoch": 9,
+            "train_loss": 0.2898,
+            "train_acc": 78.44,
+            "val_loss": 0.2814,
+            "val_acc": 83.15,
+            "val_f1": 0.6769,
+            "duration_s": 185.39
+        },
+        {
+            "epoch": 10,
+            "train_loss": 0.2827,
+            "train_acc": 79.06,
+            "val_loss": 0.275,
+            "val_acc": 87.93,
+            "val_f1": 0.6832,
+            "duration_s": 191.16
+        },
+        {
+            "epoch": 11,
+            "train_loss": 0.2748,
+            "train_acc": 79.25,
+            "val_loss": 0.2735,
+            "val_acc": 64.13,
+            "val_f1": 0.6461,
+            "duration_s": 248.52
+        },
+        {
+            "epoch": 12,
+            "train_loss": 0.2683,
+            "train_acc": 78.26,
+            "val_loss": 0.2748,
+            "val_acc": 89.04,
+            "val_f1": 0.6913,
+            "duration_s": 1641.73
+        },
+        {
+            "epoch": 13,
+            "train_loss": 0.2609,
+            "train_acc": 81.73,
+            "val_loss": 0.2751,
+            "val_acc": 71.0,
+            "val_f1": 0.6591,
+            "duration_s": 533.01
+        },
+        {
+            "epoch": 14,
+            "train_loss": 0.2525,
+            "train_acc": 80.01,
+            "val_loss": 0.2688,
+            "val_acc": 87.97,
+            "val_f1": 0.69,
+            "duration_s": 809.09
+        },
+        {
+            "epoch": 15,
+            "train_loss": 0.2511,
+            "train_acc": 85.8,
+            "val_loss": 0.2665,
+            "val_acc": 84.81,
+            "val_f1": 0.6849,
+            "duration_s": 260.06
+        }
+    ]
+}

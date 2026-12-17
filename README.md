@@ -125,10 +125,10 @@ Valori validi per `--model`:
 
 ### F. Benchmark Completo: Training CNN + `torchinfo` + `torch.profiler` (`benchmark`)
 
-*(Se le immagini `.npy` dell'algoritmo scelto non esistono ancora, `benchmark` le genera automaticamente prima del training)*
+*(Di default `--task` è impostato su **`multiclass` a 6 classi**: `Benign`, `Bot`, `Bruteforce`, `DOS`, `Infiltration`, `Web attack`; puoi passare `--task binary` in qualsiasi momento per la classificazione binaria a 2 classi.)*
 
 ```bash
-# Confronto dei 4 algoritmi a parità di CNN (ResNet-18, 15 epoche):
+# Multiclasse a 6 classi (default) sui 4 algoritmi con ResNet-18:
 python3 run_experiments.py benchmark --dataset deepinsight --model resnet18 --epochs 15
 python3 run_experiments.py benchmark --dataset deepinsight3d --model resnet18 --epochs 15
 python3 run_experiments.py benchmark --dataset gaf --model resnet18 --epochs 15
@@ -137,7 +137,7 @@ python3 run_experiments.py benchmark --dataset igaf --model resnet18 --epochs 15
 # Eseguire un modello su TUTTI e 4 gli algoritmi in automatico:
 python3 run_experiments.py benchmark --dataset all --model resnet18 --epochs 15
 
-# Confronto di CNN diverse sullo stesso algoritmo (NON rigenera le immagini):
+# Cambiare architettura CNN (es. reti leggere a 6 classi per IoT / Edge) senza rigenerare le immagini:
 python3 run_experiments.py benchmark --dataset deepinsight --model mobilenet_v3_small --epochs 15
 python3 run_experiments.py benchmark --dataset deepinsight --model mobilenet_v3_large --epochs 15
 python3 run_experiments.py benchmark --dataset deepinsight --model shufflenet_v2_x1_0 --epochs 15
@@ -145,8 +145,12 @@ python3 run_experiments.py benchmark --dataset deepinsight --model efficientnet_
 python3 run_experiments.py benchmark --dataset deepinsight --model resnet34 --epochs 15
 python3 run_experiments.py benchmark --dataset deepinsight --model tinycnn --epochs 15
 
+# Modalità binaria (2 classi: BENIGN vs ATTACK) passando --task binary:
+python3 run_experiments.py benchmark --dataset deepinsight --model resnet18 --task binary --epochs 15
+
 # Solo valutazione rapida di un checkpoint già addestrato + torchinfo/profiler (senza riaddestrare):
-python3 run_experiments.py benchmark --dataset deepinsight --model resnet18 --eval-only
+python3 run_experiments.py benchmark --dataset deepinsight --model resnet18 --task multiclass --eval-only
+python3 run_experiments.py benchmark --dataset deepinsight --model resnet18 --task binary --eval-only
 ```
 
 ---

@@ -66,12 +66,14 @@ def _run_cmd(cmd):
     subprocess.run(cmd, cwd=ROOT_DIR, check=True)
 
 
-def cmd_models(_args):
-    print("\nArchitetture CNN registrate in cnn/models.py:")
+def cmd_models(args):
+    task = getattr(args, "task", "multiclass") if args is not None else "multiclass"
+    num_classes = 6 if task == "multiclass" else 2
+    print(f"\nArchitetture CNN registrate in cnn/models.py ({num_classes} classi - {task}):")
     print(f"  {'Modello':<22} {'Parametri':>14} {'Peso FP32 (MB)':>16}")
     print("  " + "-" * 54)
     for name in list_models():
-        m = get_model(name, num_classes=2, pretrained=False)
+        m = get_model(name, num_classes=num_classes, pretrained=False)
         n_params = sum(p.numel() for p in m.parameters())
         mb = (n_params * 4) / (1024 ** 2)
         print(f"  {name:<22} {n_params:>14,} {mb:>15.2f}")
@@ -115,6 +117,7 @@ def cmd_benchmark(args):
             sys.executable, "-u", os.path.join(ROOT_DIR, "cnn", "train.py"),
             "--dataset", alg,
             "--model", args.model,
+            "--task", args.task,
             "--epochs", str(args.epochs),
             "--batch-size", str(args.batch_size),
             "--random-state", str(args.seed),
@@ -129,6 +132,7 @@ def cmd_benchmark(args):
             sys.executable, "-u", os.path.join(ROOT_DIR, "cnn", "test_resnet18.py"),
             "--model", args.model,
             "--dataset", alg,
+            "--task", args.task,
         ])
 
 
@@ -156,7 +160,13 @@ def cmd_verify(_args):
             if not fname.endswith(".pt") or "_best_" not in fname:
                 continue
             stem = fname[:-3]
-            model_name, alg = stem.rsplit("_best_", 1)
+            model_prefix, alg = stem.rsplit("_best_", 1)
+            if model_prefix.endswith("_multiclass"):
+                model_name = model_prefix[:-len("_multiclass")]
+                task = "multiclass"
+            else:
+                model_name = model_prefix
+                task = "binary"
             if alg not in ENCODE_INFO or model_name not in list_models():
                 continue
             found_any = True
@@ -167,17 +177,19 @@ def cmd_verify(_args):
                     f"       Generalo con: python3 run_experiments.py encode --dataset {alg}"
                 )
                 continue
-            print(f"\n>>> Verifica checkpoint pre-addestrato: {fname}")
+            print(f"\n>>> Verifica checkpoint pre-addestrato: {fname} (task={task})")
             _run_cmd([
                 sys.executable, "-u", os.path.join(ROOT_DIR, "cnn", "train.py"),
                 "--dataset", alg,
                 "--model", model_name,
+                "--task", task,
                 "--eval-only",
             ])
             _run_cmd([
                 sys.executable, "-u", os.path.join(ROOT_DIR, "cnn", "test_resnet18.py"),
                 "--model", model_name,
                 "--dataset", alg,
+                "--task", task,
             ])
 
     if not found_any:
@@ -193,7 +205,8 @@ def main():
     parser = argparse.ArgumentParser(description="Orchestratore esperimenti Multi-Algoritmo & Multi-CNN")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("models", help="Mostra tutte le architetture CNN disponibili e il numero di parametri")
+    p_mod = sub.add_parser("models", help="Mostra tutte le architetture CNN disponibili e il numero di parametri")
+    p_mod.add_argument("--task", default="multiclass", choices=["multiclass", "binary"])
 
     p_enc = sub.add_parser("encode", help="Converte dataset/CICIDS2018.csv in immagini per uno o tutti gli algoritmi")
     p_enc.add_argument("--dataset", default="deepinsight", choices=ALGORITHMS + ["all"])
@@ -207,6 +220,8 @@ def main():
     p_bench = sub.add_parser("benchmark", help="Esegue training/eval CNN + torchinfo + torch.profiler")
     p_bench.add_argument("--dataset", default="deepinsight", choices=ALGORITHMS + ["all"])
     p_bench.add_argument("--model", default="resnet18", choices=list_models())
+    p_bench.add_argument("--task", default="multiclass", choices=["multiclass", "binary"],
+                         help="multiclass (6 classi, default) oppure binary (2 classi)")
     p_bench.add_argument("--epochs", type=int, default=15)
     p_bench.add_argument("--batch-size", type=int, default=128)
     p_bench.add_argument("--seed", type=int, default=42)

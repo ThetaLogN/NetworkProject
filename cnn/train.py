@@ -1,14 +1,16 @@
 """Script modulare e riproducibile di training/valutazione CNN per Network Anomaly Detection.
 
 Supporta:
+  - Modalita' multiclasse a 6 classi (--task multiclass: Benign, DOS, Bruteforce, Bot, Infiltration, Web attack)
+    oppure binaria (--task binary: BENIGN vs ATTACK)
   - 4 tecniche di codifica (--dataset): deepinsight, deepinsight3d, gaf, igaf
   - Qualsiasi architettura registrata in cnn/models.py (--model): resnet18, mobilenet_v3_small, ...
   - Valutazione istantanea di checkpoint pre-addestrati (--eval-only) per verifica risultati
 
 Esempi:
-    python3 cnn/train.py --dataset deepinsight --model resnet18 --epochs 15
-    python3 cnn/train.py --dataset deepinsight --model mobilenet_v3_small --epochs 15
-    python3 cnn/train.py --dataset deepinsight --model resnet18 --eval-only
+    python3 cnn/train.py --dataset deepinsight --model resnet18 --task multiclass --epochs 15
+    python3 cnn/train.py --dataset deepinsight --model mobilenet_v3_small --task multiclass --epochs 15
+    python3 cnn/train.py --dataset deepinsight --model resnet18 --task binary --eval-only
 """
 
 import argparse
@@ -35,6 +37,7 @@ from sklearn.metrics import (
     roc_curve,
 )
 from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import label_binarize
 from torch.utils.data import DataLoader
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -82,17 +85,29 @@ def _load_raw_labels_fallback(root_dir: str, expected_len: int, candidate_paths)
         if os.path.exists(p):
             arr = np.load(p, allow_pickle=True)
             if len(arr) == expected_len:
-                return arr
+                return np.asarray(arr, dtype=str)
     csv_path = os.path.join(root_dir, "dataset", "CICIDS2018.csv")
     if os.path.exists(csv_path):
         s = pd.read_csv(csv_path, usecols=["Label"])["Label"].astype(str).str.strip().values
         if len(s) == expected_len:
-            return s
+            return np.asarray(s, dtype=str)
     return None
 
 
-def load_dataset(dataset_name: str, root_dir: str):
-    """Carica i riferimenti memmap alle immagini, le etichette binarie e le macrocategorie."""
+def encode_multiclass_labels(raw_labels: np.ndarray):
+    """Codifica le macrocategorie mantenendo Benign come classe 0 e ordinando le altre classi."""
+    cleaned = np.char.strip(np.asarray(raw_labels, dtype=str))
+    unique_vals = sorted(set(cleaned.tolist()))
+    benign_names = [c for c in unique_vals if c.upper() == "BENIGN"]
+    other_names = [c for c in unique_vals if c.upper() != "BENIGN"]
+    class_names = benign_names + other_names
+    name_to_idx = {name: idx for idx, name in enumerate(class_names)}
+    y_mc = np.array([name_to_idx[val] for val in cleaned], dtype=np.int64)
+    return y_mc, class_names
+
+
+def load_dataset(dataset_name: str, root_dir: str, task: str = "multiclass"):
+    """Carica i riferimenti memmap alle immagini e le etichette (binarie o 6-classi)."""
     dataset_name = dataset_name.lower().replace("-", "")
 
     if dataset_name == "deepinsight":
@@ -155,16 +170,25 @@ def load_dataset(dataset_name: str, root_dir: str):
     else:
         raise ValueError(f"Tecnica non riconosciuta: {dataset_name}. Scegli tra: deepinsight, deepinsight3d, gaf, igaf")
 
-    y = labels.astype(np.int64)
-    raw_labels = _load_raw_labels_fallback(root_dir, len(y), raw_candidates)
+    raw_labels = _load_raw_labels_fallback(root_dir, len(labels), raw_candidates)
 
-    print(f"Caricato dataset '{dataset_name}': {len(y):,} campioni, shape tensore: {sample_shape}")
+    if task == "multiclass":
+        if raw_labels is None:
+            raise ValueError(
+                "Impossibile trovare le etichette multiclasse (raw_labels.npy o dataset/CICIDS2018.csv) "
+                f"per il dataset '{dataset_name}'."
+            )
+        y, class_names = encode_multiclass_labels(raw_labels)
+    else:
+        y = labels.astype(np.int64)
+        class_names = ["BENIGN", "ATTACK"]
+
+    print(f"Caricato dataset '{dataset_name}' ({task}): {len(y):,} campioni, shape tensore: {sample_shape}")
     unique, counts = np.unique(y, return_counts=True)
     for u, c in zip(unique, counts):
-        name = "BENIGN" if u == 0 else "ATTACK"
-        print(f"  Classe {u} ({name}): {c:,} campioni ({c / len(y) * 100:.1f}%)")
+        print(f"  Classe {u} ({class_names[u]}): {c:,} campioni ({c / len(y) * 100:.2f}%)")
 
-    return imgs, y, raw_labels, transform_fn, sample_shape
+    return imgs, y, raw_labels, class_names, transform_fn, sample_shape
 
 
 def train_one_epoch(model, loader, criterion, optimizer, device, epoch=1, total_epochs=1):
@@ -220,17 +244,17 @@ def evaluate(model, loader, criterion, device):
             loss = criterion(outputs, targets)
 
             running_loss += loss.item() * inputs.size(0)
-            probs = torch.softmax(outputs, dim=1)[:, 1].cpu().numpy()
+            probs = torch.softmax(outputs, dim=1).cpu().numpy()
             preds = outputs.argmax(dim=1).cpu().numpy()
             all_preds.extend(preds)
             all_targets.extend(targets.cpu().numpy())
-            all_probs.extend(probs)
+            all_probs.append(probs)
 
     inference_time = (time.time() - start_time) / len(all_targets) * 1000.0
     val_loss = running_loss / len(all_targets)
     all_preds = np.array(all_preds)
     all_targets = np.array(all_targets)
-    all_probs = np.array(all_probs)
+    all_probs = np.concatenate(all_probs, axis=0)  # (N, num_classes)
 
     val_acc = accuracy_score(all_targets, all_preds) * 100.0
     val_f1 = f1_score(all_targets, all_preds, average="macro")
@@ -238,20 +262,50 @@ def evaluate(model, loader, criterion, device):
     return val_loss, val_acc, val_f1, all_preds, all_targets, all_probs, inference_time
 
 
-def resolve_paths(root_dir: str, model_name: str, dataset_name: str):
+def resolve_paths(root_dir: str, model_name: str, dataset_name: str, task: str):
     save_dir = os.path.join(root_dir, "cnn", "checkpoints")
     results_dir = os.path.join(root_dir, "cnn", "results")
     os.makedirs(save_dir, exist_ok=True)
     os.makedirs(results_dir, exist_ok=True)
 
-    ckpt = os.path.join(save_dir, f"{model_name}_best_{dataset_name}.pt")
-    if model_name == "resnet18":
-        res_json = os.path.join(results_dir, f"results_{dataset_name}.json")
-        roc_png = os.path.join(results_dir, f"roc_curve_{dataset_name}.png")
+    if task == "binary":
+        ckpt = os.path.join(save_dir, f"{model_name}_best_{dataset_name}.pt")
+        if model_name == "resnet18":
+            res_json = os.path.join(results_dir, f"results_{dataset_name}.json")
+            roc_png = os.path.join(results_dir, f"roc_curve_{dataset_name}.png")
+        else:
+            res_json = os.path.join(results_dir, f"results_{model_name}_{dataset_name}.json")
+            roc_png = os.path.join(results_dir, f"roc_curve_{model_name}_{dataset_name}.png")
     else:
-        res_json = os.path.join(results_dir, f"results_{model_name}_{dataset_name}.json")
-        roc_png = os.path.join(results_dir, f"roc_curve_{model_name}_{dataset_name}.png")
+        ckpt = os.path.join(save_dir, f"{model_name}_multiclass_best_{dataset_name}.pt")
+        res_json = os.path.join(results_dir, f"results_{model_name}_multiclass_{dataset_name}.json")
+        roc_png = os.path.join(results_dir, f"roc_curve_{model_name}_multiclass_{dataset_name}.png")
+
     return ckpt, res_json, roc_png
+
+
+def save_roc_plot(final_targets, final_probs, class_names, roc_auc, model_name, dataset_name, roc_path):
+    num_classes = len(class_names)
+    plt.figure(figsize=(7, 5.5))
+    if num_classes == 2:
+        fpr, tpr, _ = roc_curve(final_targets, final_probs[:, 1])
+        plt.plot(fpr, tpr, color="darkorange", lw=2, label=f"ROC curve (AUC = {roc_auc:.4f})")
+    else:
+        y_bin = label_binarize(final_targets, classes=list(range(num_classes)))
+        for idx, cname in enumerate(class_names):
+            fpr, tpr, _ = roc_curve(y_bin[:, idx], final_probs[:, idx])
+            cls_auc = roc_auc_score(y_bin[:, idx], final_probs[:, idx])
+            plt.plot(fpr, tpr, lw=1.6, label=f"{cname} (AUC = {cls_auc:.4f})")
+    plt.plot([0, 1], [0, 1], color="navy", lw=1, linestyle="--")
+    plt.xlim([0.0, 1.0])
+    plt.ylim([0.0, 1.05])
+    plt.xlabel("False Positive Rate")
+    plt.ylabel("True Positive Rate")
+    plt.title(f"ROC Curve ({num_classes} classes) - {model_name} ({dataset_name})")
+    plt.legend(loc="lower right", fontsize=8.5)
+    plt.tight_layout()
+    plt.savefig(roc_path, dpi=150)
+    plt.close()
 
 
 def main(argv=None):
@@ -261,6 +315,8 @@ def main(argv=None):
                         help="Tecnica di codifica da testare")
     parser.add_argument("--model", type=str, default="resnet18", choices=list_models(),
                         help=f"Architettura CNN da utilizzare (scelte: {', '.join(list_models())})")
+    parser.add_argument("--task", type=str, default="multiclass", choices=["multiclass", "binary"],
+                        help="Modalita' di classificazione: multiclass (6 classi, default) o binary (2 classi)")
     parser.add_argument("--epochs", type=int, default=15, help="Numero di epoche (default: 15)")
     parser.add_argument("--batch-size", type=int, default=128, help="Batch size per training")
     parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate")
@@ -280,15 +336,17 @@ def main(argv=None):
     else:
         device = torch.device("cpu")
 
+    imgs, y, raw_labels, class_names, transform_fn, sample_shape = load_dataset(args.dataset, ROOT_DIR, task=args.task)
+    num_classes = len(class_names)
+
     mode_str = "SOLO VALUTAZIONE (--eval-only)" if args.eval_only else f"TRAINING ({args.epochs} epoche)"
     print("\n=======================================================")
     print(f" Modello:     {args.model} (Pretrained={args.pretrained})")
     print(f" Dataset:     {args.dataset} (CICIDS2018)")
+    print(f" Task:        {args.task.upper()} ({num_classes} classi: {', '.join(class_names)})")
     print(f" Modalita':   {mode_str} | Batch Size: {args.batch_size}")
     print(f" Dispositivo: {device} | Seed: {args.random_state}")
     print("=======================================================\n", flush=True)
-
-    imgs, y, raw_labels, transform_fn, sample_shape = load_dataset(args.dataset, ROOT_DIR)
 
     stratify_labels = raw_labels if (raw_labels is not None and len(raw_labels) == len(y)) else y
     indices = np.arange(len(y))
@@ -307,13 +365,16 @@ def main(argv=None):
         batch_size=args.batch_size * 2, shuffle=False
     )
 
-    model = get_model(args.model, num_classes=2, pretrained=args.pretrained).to(device)
+    model = get_model(args.model, num_classes=num_classes, pretrained=args.pretrained).to(device)
 
-    class_counts = np.bincount(y_train)
-    weights = torch.tensor([len(y_train) / (2.0 * c) for c in class_counts], dtype=torch.float32).to(device)
+    class_counts = np.bincount(y_train, minlength=num_classes)
+    weights = torch.tensor(
+        [len(y_train) / (float(num_classes) * max(int(c), 1)) for c in class_counts],
+        dtype=torch.float32
+    ).to(device)
     criterion = nn.CrossEntropyLoss(weight=weights)
 
-    best_checkpoint_path, result_file, roc_path = resolve_paths(ROOT_DIR, args.model, args.dataset)
+    best_checkpoint_path, result_file, roc_path = resolve_paths(ROOT_DIR, args.model, args.dataset, args.task)
 
     history = []
     best_epoch = 0
@@ -390,49 +451,63 @@ def main(argv=None):
         model, val_loader, criterion, device
     )
 
-    f1_weighted = float(f1_score(final_targets, final_preds, average="weighted"))
-    prec_macro = float(precision_score(final_targets, final_preds, average="macro"))
-    prec_weighted = float(precision_score(final_targets, final_preds, average="weighted"))
-    rec_macro = float(recall_score(final_targets, final_preds, average="macro"))
-    rec_weighted = float(recall_score(final_targets, final_preds, average="weighted"))
-    roc_auc = float(roc_auc_score(final_targets, final_probs))
+    f1_weighted = float(f1_score(final_targets, final_preds, average="weighted", zero_division=0))
+    prec_macro = float(precision_score(final_targets, final_preds, average="macro", zero_division=0))
+    prec_weighted = float(precision_score(final_targets, final_preds, average="weighted", zero_division=0))
+    rec_macro = float(recall_score(final_targets, final_preds, average="macro", zero_division=0))
+    rec_weighted = float(recall_score(final_targets, final_preds, average="weighted", zero_division=0))
 
-    prec_per_class = precision_score(final_targets, final_preds, average=None)
-    rec_per_class = recall_score(final_targets, final_preds, average=None)
-    f1_per_class = f1_score(final_targets, final_preds, average=None)
-    class_support = np.bincount(final_targets)
+    if num_classes == 2:
+        roc_auc = float(roc_auc_score(final_targets, final_probs[:, 1]))
+    else:
+        roc_auc = float(roc_auc_score(final_targets, final_probs, multi_class="ovr", average="macro"))
+
+    prec_per_class = precision_score(final_targets, final_preds, average=None, zero_division=0)
+    rec_per_class = recall_score(final_targets, final_preds, average=None, zero_division=0)
+    f1_per_class = f1_score(final_targets, final_preds, average=None, zero_division=0)
+    class_support = np.bincount(final_targets, minlength=num_classes)
+
+    per_class_dict = {}
+    for idx, cname in enumerate(class_names):
+        per_class_dict[cname] = {
+            "precision": round(float(prec_per_class[idx]), 4),
+            "recall": round(float(rec_per_class[idx]), 4),
+            "f1_score": round(float(f1_per_class[idx]), 4),
+            "support": int(class_support[idx]),
+        }
 
     attack_detection_rates = {}
     if raw_labels is not None and len(raw_labels) == len(y):
         val_raw = np.asarray(raw_labels[val_idx], dtype=str)
         unique_raw, raw_counts = np.unique(val_raw, return_counts=True)
+        name_to_idx = {name: i for i, name in enumerate(class_names)}
         for idx_cls in np.argsort(-raw_counts):
             cls_name = str(unique_raw[idx_cls])
             if cls_name.strip().upper() == "BENIGN":
                 continue
             mask = val_raw == cls_name
             tot_cls = int(np.sum(mask))
-            det_cls = int(np.sum(final_preds[mask] == 1))
-            rate = round(100.0 * det_cls / tot_cls, 2) if tot_cls > 0 else 0.0
-            attack_detection_rates[cls_name] = {
-                "detected": det_cls,
-                "total": tot_cls,
-                "detection_rate_pct": rate,
-            }
+            if num_classes == 2:
+                det_cls = int(np.sum(final_preds[mask] == 1))
+                entry = {
+                    "detected": det_cls,
+                    "total": tot_cls,
+                    "detection_rate_pct": round(100.0 * det_cls / tot_cls, 2) if tot_cls > 0 else 0.0,
+                }
+            else:
+                target_idx = name_to_idx[cls_name]
+                exact_cls = int(np.sum(final_preds[mask] == target_idx))
+                any_attack_cls = int(np.sum(final_preds[mask] != 0))
+                entry = {
+                    "identified_exact": exact_cls,
+                    "detected_as_attack": any_attack_cls,
+                    "total": tot_cls,
+                    "exact_identification_rate_pct": round(100.0 * exact_cls / tot_cls, 2) if tot_cls > 0 else 0.0,
+                    "anomaly_detection_rate_pct": round(100.0 * any_attack_cls / tot_cls, 2) if tot_cls > 0 else 0.0,
+                }
+            attack_detection_rates[cls_name] = entry
 
-    fpr, tpr, _ = roc_curve(final_targets, final_probs)
-    plt.figure(figsize=(6, 5))
-    plt.plot(fpr, tpr, color="darkorange", lw=2, label=f"ROC curve (AUC = {roc_auc:.4f})")
-    plt.plot([0, 1], [0, 1], color="navy", lw=1, linestyle="--")
-    plt.xlim([0.0, 1.0])
-    plt.ylim([0.0, 1.05])
-    plt.xlabel("False Positive Rate")
-    plt.ylabel("True Positive Rate")
-    plt.title(f"ROC Curve - {args.model} ({args.dataset})")
-    plt.legend(loc="lower right")
-    plt.tight_layout()
-    plt.savefig(roc_path, dpi=150)
-    plt.close()
+    save_roc_plot(final_targets, final_probs, class_names, roc_auc, args.model, args.dataset, roc_path)
 
     if history:
         val_loss_series = [h["val_loss"] for h in history]
@@ -447,35 +522,47 @@ def main(argv=None):
         final_val_loss = float(final_val_loss_eval)
         loss_gap = 0.0
 
-    print("\n" + "=" * 58)
-    print(f" REPORT FINALE - {args.model.upper()} su {args.dataset.upper()}")
-    print("=" * 58)
+    print("\n" + "=" * 64)
+    print(f" REPORT FINALE - {args.model.upper()} su {args.dataset.upper()} ({args.task.upper()}, {num_classes} classi)")
+    print("=" * 64)
     print(f"Accuratezza Test:       {final_acc:.2f}%")
     print(f"Macro F1-Score:         {final_f1:.4f}")
     print(f"Weighted F1-Score:      {f1_weighted:.4f}")
     print(f"Macro Precision:        {prec_macro:.4f}")
     print(f"Macro Recall:           {rec_macro:.4f}")
-    print(f"AUC-ROC:                {roc_auc:.4f}")
+    print(f"AUC-ROC (Macro OvR):    {roc_auc:.4f}")
     print(f"Latenza di inferenza:   {inf_time:.3f} ms / campione")
     if best_epoch:
         print(f"Epoca di convergenza:   Epoca {best_epoch} ({time_to_best_epoch:.1f}s)")
         print(f"Stabilita' Loss (std u. 5 ep): {loss_stability_std:.5f}")
-    print("\nMatrice di Confusione:")
+
     cm = confusion_matrix(final_targets, final_preds)
-    print(f"[[TN={cm[0,0]} FP={cm[0,1]}], [FN={cm[1,0]} TP={cm[1,1]}]]")
+    print(f"\nMatrice di Confusione ({num_classes}x{num_classes}, ordine: {class_names}):")
+    print(cm)
 
     if attack_detection_rates:
-        print("\nDetection Rate per Tipologia di Attacco:")
+        print("\nRilevazione per Tipologia di Attacco:")
         for cls_name, info in attack_detection_rates.items():
-            print(f"  {cls_name}: {info['detected']} / {info['total']} ({info['detection_rate_pct']:.2f}%)")
+            if num_classes == 2:
+                print(f"  {cls_name}: {info['detected']} / {info['total']} ({info['detection_rate_pct']:.2f}%)")
+            else:
+                print(
+                    f"  {cls_name}: identificati esatti {info['identified_exact']}/{info['total']} "
+                    f"({info['exact_identification_rate_pct']:.2f}%) | "
+                    f"rilevati come attacco {info['detected_as_attack']}/{info['total']} "
+                    f"({info['anomaly_detection_rate_pct']:.2f}%)"
+                )
 
     print("\nClassification Report:")
-    print(classification_report(final_targets, final_preds, target_names=["BENIGN", "ATTACK"], digits=4))
+    print(classification_report(final_targets, final_preds, target_names=class_names, digits=4, zero_division=0))
 
     if not args.eval_only or not os.path.exists(result_file):
         result_data = {
             "model": args.model,
             "dataset": args.dataset,
+            "task": args.task,
+            "num_classes": num_classes,
+            "class_names": class_names,
             "input_shape": list(sample_shape),
             "epochs": args.epochs if not args.eval_only else len(history),
             "batch_size": args.batch_size,
@@ -490,20 +577,7 @@ def main(argv=None):
                 "macro_recall": round(rec_macro, 4),
                 "weighted_recall": round(rec_weighted, 4),
                 "roc_auc": round(roc_auc, 6),
-                "per_class": {
-                    "BENIGN": {
-                        "precision": round(float(prec_per_class[0]), 4),
-                        "recall": round(float(rec_per_class[0]), 4),
-                        "f1_score": round(float(f1_per_class[0]), 4),
-                        "support": int(class_support[0]),
-                    },
-                    "ATTACK": {
-                        "precision": round(float(prec_per_class[1]), 4),
-                        "recall": round(float(rec_per_class[1]), 4),
-                        "f1_score": round(float(f1_per_class[1]), 4),
-                        "support": int(class_support[1]),
-                    },
-                },
+                "per_class": per_class_dict,
                 "attack_detection_rates": attack_detection_rates,
             },
             "convergence_and_loss_stability": {

@@ -1,9 +1,9 @@
 """Analisi architetturale (torchinfo) e profilazione singola inferenza (torch.profiler)
-per qualsiasi combinazione Modello CNN x Algoritmo di codifica.
+per qualsiasi combinazione Modello CNN x Algoritmo di codifica x Task (6 classi o binario).
 
 Esempi:
-    python3 cnn/test_resnet18.py --model resnet18 --dataset deepinsight
-    python3 cnn/test_resnet18.py --model mobilenet_v3_small --dataset igaf
+    python3 cnn/test_resnet18.py --model resnet18 --dataset deepinsight --task multiclass
+    python3 cnn/test_resnet18.py --model mobilenet_v3_small --dataset igaf --task multiclass
 """
 
 import argparse
@@ -48,23 +48,29 @@ def main(argv=None):
     parser.add_argument("--dataset", default="deepinsight",
                         choices=["deepinsight", "deepinsight3d", "gaf", "igaf"],
                         help="Tecnica di codifica (determina la risoluzione di input)")
+    parser.add_argument("--task", default="multiclass", choices=["multiclass", "binary"],
+                        help="multiclass (6 classi, default) oppure binary (2 classi)")
     args = parser.parse_args(argv)
 
     torch.manual_seed(42)
+    num_classes = 6 if args.task == "multiclass" else 2
     h, w = infer_spatial_size(args.dataset, ROOT_DIR)
     input_size = (1, 3, h, w)
 
-    model = get_model(args.model, num_classes=2, pretrained=False)
+    model = get_model(args.model, num_classes=num_classes, pretrained=False)
     model.eval()
 
-    print(f"=== 1. RIEPILOGO ARCHITETTURA ({args.model} su {args.dataset}, input={input_size}) ===")
+    print(
+        f"=== 1. RIEPILOGO ARCHITETTURA ({args.model} su {args.dataset}, "
+        f"task={args.task} [{num_classes} classi], input={input_size}) ==="
+    )
     stats = summary(
         model,
         input_size=input_size,
         col_names=["input_size", "output_size", "num_params", "mult_adds"],
     )
 
-    print(f"\n=== 2. OVERHEAD DECISIONE SINGOLA FOTO (torch.profiler, {h}x{w}) ===")
+    print(f"\n=== 2. OVERHEAD DECISIONE SINGOLA FOTO (torch.profiler, {h}x{w}, {num_classes} classi) ===")
     img = torch.randn(*input_size)
 
     with torch.no_grad():
@@ -84,7 +90,8 @@ def main(argv=None):
 
     results_dir = os.path.join(ROOT_DIR, "cnn", "results")
     os.makedirs(results_dir, exist_ok=True)
-    trace_path = os.path.join(results_dir, f"trace_{args.model}_{args.dataset}.json")
+    suffix = f"{args.model}_multiclass_{args.dataset}" if args.task == "multiclass" else f"{args.model}_{args.dataset}"
+    trace_path = os.path.join(results_dir, f"trace_{suffix}.json")
     prof.export_chrome_trace(trace_path)
 
     total_self_cpu_us = sum(item.self_cpu_time_total for item in averages)
@@ -102,6 +109,8 @@ def main(argv=None):
     overhead_summary = {
         "model": args.model,
         "dataset": args.dataset,
+        "task": args.task,
+        "num_classes": num_classes,
         "input_shape": list(input_size),
         "torchinfo": {
             "total_params": int(stats.total_params),
@@ -119,7 +128,7 @@ def main(argv=None):
             "top_operators": top_ops,
         },
     }
-    out_json = os.path.join(results_dir, f"overhead_{args.model}_{args.dataset}.json")
+    out_json = os.path.join(results_dir, f"overhead_{suffix}.json")
     with open(out_json, "w") as f:
         json.dump(overhead_summary, f, indent=4)
 
